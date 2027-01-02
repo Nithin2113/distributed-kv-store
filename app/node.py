@@ -53,6 +53,43 @@ class Node:
             "successful_nodes": successful_nodes,
         }
 
+    def replicate_delete(self, key):
+        # Deletes have to reach followers too. If only the leader drops
+        # the key, a follower still holds the old value and a later
+        # quorum read can resurrect a key that was deleted.
+        results = []
+
+        for follower in self.followers:
+            try:
+                response = httpx.delete(
+                    f"{follower}/kv/{key}",
+                    timeout=2.0,
+                )
+
+                # 404 counts as success: the follower does not have the
+                # key, which is exactly the state a delete wants.
+                results.append({
+                    "node": follower,
+                    "success": response.status_code in (200, 404),
+                })
+
+            except httpx.RequestError:
+                results.append({
+                    "node": follower,
+                    "success": False,
+                })
+
+        successful_replicas = sum(
+            result["success"] for result in results
+        )
+
+        successful_nodes = 1 + successful_replicas
+
+        return {
+            "results": results,
+            "successful_nodes": successful_nodes,
+        }
+
     def read_from_followers(self, key):
         results = []
 

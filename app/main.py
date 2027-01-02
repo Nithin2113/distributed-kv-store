@@ -116,14 +116,41 @@ def get_value(key: str):
 def delete_value(key: str):
     value = node.storage.delete(key)
 
-    if value is None:
+    if value is None and node.role != "leader":
         raise HTTPException(
             status_code=404,
             detail="Key not found",
         )
 
+    replication = {
+        "results": [],
+        "successful_nodes": 1,
+    }
+
+    if node.role == "leader":
+        # Propagate the delete, otherwise followers keep serving the
+        # old value on quorum reads.
+        replication = node.replicate_delete(key)
+
+    if value is None and replication["successful_nodes"] <= 1:
+        raise HTTPException(
+            status_code=404,
+            detail="Key not found",
+        )
+
+    write_quorum = 2
+    # A follower only deletes locally; quorum is the leader's call.
+    quorum_achieved = (
+        node.role != "leader"
+        or replication["successful_nodes"] >= write_quorum
+    )
+
     return {
         "key": key,
-        "status": "deleted",
+        "status": "deleted" if quorum_achieved else "quorum_failed",
         "node": node.node_id,
+        "write_quorum": write_quorum,
+        "successful_nodes": replication["successful_nodes"],
+        "quorum_achieved": quorum_achieved,
+        "replication": replication["results"],
     }
